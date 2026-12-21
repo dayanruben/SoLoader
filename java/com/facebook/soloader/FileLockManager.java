@@ -31,18 +31,27 @@ public final class FileLockManager {
   public static FileLocker lock(File lockFile) throws IOException {
     String key = lockFile.getCanonicalPath();
     CountDownLatch myLatch = new CountDownLatch(1);
+    boolean interrupted = false;
 
-    while (true) {
-      CountDownLatch existing = sLatches.putIfAbsent(key, myLatch);
-      if (existing == null) {
-        break;
+    try {
+      while (true) {
+        CountDownLatch existing = sLatches.putIfAbsent(key, myLatch);
+        if (existing == null) {
+          break;
+        }
+        LogUtil.w("soloader.FileLockManager", "Waiting for in-process lock for " + key);
+        while (true) {
+          try {
+            existing.await();
+            break;
+          } catch (InterruptedException e) {
+            interrupted = true;
+          }
+        }
       }
-      LogUtil.w("soloader.FileLockManager", "Waiting for in-process lock for " + key);
-      try {
-        existing.await();
-      } catch (InterruptedException e) {
+    } finally {
+      if (interrupted) {
         Thread.currentThread().interrupt();
-        throw new IOException("Interrupted while waiting for in-process lock for " + key, e);
       }
     }
 

@@ -20,7 +20,9 @@ import java.io.Closeable;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.FileLock;
+import java.nio.channels.FileLockInterruptionException;
 import javax.annotation.Nullable;
 
 public final class FileLocker implements Closeable {
@@ -42,18 +44,44 @@ public final class FileLocker implements Closeable {
   }
 
   private FileLocker(File lockFile, @Nullable Runnable onClose) throws IOException {
-    mLockFileOutputStream = new FileOutputStream(lockFile);
+    boolean interrupted = Thread.interrupted();
+    FileOutputStream fos;
     FileLock lock = null;
     try {
-      lock = mLockFileOutputStream.getChannel().lock();
-    } finally {
+      while (true) {
+        fos = new FileOutputStream(lockFile);
+        try {
+          lock = fos.getChannel().lock();
+          break;
+        } catch (FileLockInterruptionException | ClosedByInterruptException e) {
+          interrupted = true;
+          closeQuietly(fos);
+          Thread.interrupted();
+        } catch (Throwable t) {
+          closeQuietly(fos);
+          throw t;
+        }
+      }
       if (lock == null) {
-        mLockFileOutputStream.close();
+        fos.close();
+      }
+    } finally {
+      if (interrupted) {
+        Thread.currentThread().interrupt();
       }
     }
 
+    mLockFileOutputStream = fos;
     mLock = lock;
     mOnClose = onClose;
+  }
+
+  private static void closeQuietly(Closeable closeable) {
+    try {
+      closeable.close();
+    } catch (IOException ignored) {
+      // Ignore secondary close failure while handling an interrupted or failed lock attempt.
+    }
   }
 
   @Override
